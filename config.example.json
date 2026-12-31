@@ -1,0 +1,55 @@
+{
+  "listen_host": "0.0.0.0",
+  "listen_port": 8085,
+  "poll_interval_seconds": 900,
+  "stale_hours": 4,
+  "site_order": ["Site A - Primary DC", "Site B - Branch DC", "Site C - Remote Office"],
+  "storage": [
+    {"name": "Primary NAS", "path": "/srv/backups", "warn_pct": 85},
+    {"name": "OS Disk", "path": "/", "warn_pct": 90}
+  ],
+  "smart_devices": ["/dev/sda", "/dev/sdb"],
+  "smtp": {
+    "enabled": false,
+    "host": "smtp.example.com",
+    "port": 587,
+    "starttls": true,
+    "user_env": "BACKUP_NOC_SMTP_USER",
+    "pass_env": "BACKUP_NOC_SMTP_PASS",
+    "from": "backup-noc@example.com",
+    "to": ["it-alerts@example.com"]
+  },
+  "jobs": [
+    {
+      "site": "Site A - Primary DC",
+      "name": "ERP Database",
+      "type": "file",
+      "ip": "192.0.2.10",
+      "slot": ":25",
+      "path": "/srv/backups/erp-db",
+      "stale_hours": 4
+    },
+    {
+      "site": "Site A - Primary DC",
+      "name": "Firewall Config (pfSense)",
+      "type": "file",
+      "ip": "192.0.2.1",
+      "slot": ":10",
+      "path": "/srv/backups/pfsense/fw1",
+      "stale_hours": 4
+    },
+    {
+      "site": "Site B - Branch DC",
+      "name": "Branch File Server (SMB Veeam)",
+      "type": "smb_veeam",
+      "ip": "198.51.100.20",
+      "slot": ":10",
+      "share": "//198.51.100.20/C$",
+      "remote_dir": "ProgramData/Veeam/Endpoint",
+      "log_file": "Job.VeeamEndpointBackup.log",
+      "user_env": "VEEAM_SMB_USER",
+      "pass_env": "VEEAM_SMB_PASS",
+      "stale_hours": 4
+    }
+  ]
+}

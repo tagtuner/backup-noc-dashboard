@@ -1,0 +1,15 @@
+[Unit]
+Description=Multi-Site Backup NOC Dashboard & Alerter
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/backup-noc-dashboard
+EnvironmentFile=-/etc/backup-noc.env
+ExecStart=/usr/bin/python3 /opt/backup-noc-dashboard/app.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

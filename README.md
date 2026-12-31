@@ -1,0 +1,62 @@
+# Multi-Site Backup NOC Dashboard
+
+A lightweight, **self-hosted, zero-SaaS** monitoring dashboard and alerter for multi-site infrastructure backups — built with **Python 3 standard library** (zero heavy frameworks or recurring license costs).
+
+![Multi-Site Backup NOC Dashboard Preview](assets/dashboard-preview.png)
+
+## Why We Built It
+Managing critical backups across multiple sites meant checking separate consoles, risking silent job failures, and discovering full backup disks too late. This dashboard brings **every workload, storage pool, SMART disk check, and stale-job alert** into one clean screen.
+
+## Features
+- **Single-Pane Multi-Site Matrix** — group workloads by location with staggered minute slots (`:00` → `:50`).
+- **Stale-Job Detection** — flags `CRITICAL` if a scheduled backup stops updating or exceeds `stale_hours`.
+- **Thread-Safe SMB Veeam Log Polling** — uses `tempfile.mkstemp()` so concurrent polls never collide.
+- **File / Config Backup Checks** — works for Veeam `.vbk/.vib`, firewall `config.xml`, DNS `AdGuardHome.yaml`, tarballs, or SQL dumps.
+- **Storage Capacity & SMART Disk Health** — monitors mount free space and `smartctl -H` health.
+- **SMTP Alerting** — sends clean HTML alerts only when jobs are `CRITICAL` (credentials via environment variables).
+- **JSON API** — `GET /api/state` for easy integration with other tools.
+
+## Quick Install (5 Minutes on Debian / Ubuntu)
+
+```bash
+git clone https://github.com/tagtuner/backup-noc-dashboard.git
+cd backup-noc-dashboard
+cp config.example.json config.json
+nano config.json   # Add your own sites, paths, and thresholds
+python3 app.py
+```
+
+Open `http://<your-server-ip>:8085/` in your browser.
+
+### Optional: System Packages for SMB & SMART Checks
+```bash
+sudo apt update && sudo apt install -y smbclient smartmontools
+```
+
+### Run as a `systemd` Service
+```bash
+sudo mkdir -p /opt/backup-noc-dashboard
+sudo cp -r . /opt/backup-noc-dashboard/
+sudo cp backup-noc.service.example /etc/systemd/system/backup-noc.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now backup-noc.service
+```
+
+### Secrets Best Practice
+Keep SMTP / SMB passwords **out** of `config.json` by setting environment variables in `/etc/backup-noc.env` (`chmod 600`):
+```env
+BACKUP_NOC_SMTP_USER=your-smtp-user
+BACKUP_NOC_SMTP_PASS=your-smtp-password
+VEEAM_SMB_USER=your-smb-reader
+VEEAM_SMB_PASS=your-smb-password
+```
+
+## Security Notice
+- All IPs and names in `config.example.json` and the preview image use RFC 5737 / anonymized placeholders.
+- `config.json`, `state.json`, `.env`, and logs are excluded via `.gitignore`.
+
+## Need Help Deploying?
+If you'd like help setting up multi-site backup monitoring, Veeam schedules, or firewall/DNS config backups for your organization, feel free to open an issue or reach out on [LinkedIn](https://www.linkedin.com/in/tanveer-hassan-bb3b51201/)!
+
+## License
+MIT License — free to use, modify, and share.

@@ -1,0 +1,9 @@
+config.json
+state.json
+.env
+*.env
+*.log
+*.bak*
+*.tmp
+__pycache__/
+*.pyc

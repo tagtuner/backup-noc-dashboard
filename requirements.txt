@@ -1,0 +1,4 @@
+# No external Python packages required for core file/SMB/SMART/SMTP monitoring!
+# Uses Python 3.9+ standard library only.
+# System packages (optional, depending on enabled checks):
+#   sudo apt install -y smbclient smartmontools
