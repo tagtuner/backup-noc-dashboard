@@ -51,6 +51,16 @@ VEEAM_SMB_USER=your-smb-reader
 VEEAM_SMB_PASS=your-smb-password
 ```
 
+### Companion: Automated Every-2H Firewall & DNS Config Backup
+An example pull script is included at [`scripts/backup_pfsense_configs.example.sh`](scripts/backup_pfsense_configs.example.sh) to back up pfSense `config.xml` and AdGuardHome `AdGuardHome.yaml` every 2 hours with 30-day retention and `*-latest.*` symlinks (ready for this dashboard's `file` job checks):
+
+```bash
+cp scripts/backup_pfsense_configs.example.sh ~/backup_pfsense_configs.sh
+chmod +x ~/backup_pfsense_configs.sh
+nano ~/backup_pfsense_configs.sh   # Replace placeholder sites/paths/SSH key
+(crontab -l 2>/dev/null; echo '10 */2 * * * ~/backup_pfsense_configs.sh >/dev/null 2>&1') | crontab -
+```
+
 ## Security Notice
 - All IPs and names in `config.example.json` and the preview image use RFC 5737 / anonymized placeholders.
 - `config.json`, `state.json`, `.env`, and logs are excluded via `.gitignore`.
