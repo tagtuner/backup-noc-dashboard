@@ -10,6 +10,7 @@ Managing critical backups across multiple sites meant checking separate consoles
 ## Features
 - **Single-Pane Multi-Site Matrix** — group workloads by location with staggered minute slots (`:00` → `:50`).
 - **Stale-Job Detection** — flags `CRITICAL` if a scheduled backup stops updating or exceeds `stale_hours`.
+- **RTO vs. Restore Duration Tracking** — compares measured restore-test duration against each workload's target RTO (`RTO OK` / `RE-TEST DUE` / `RTO BREACH` / `UNTESTED`).
 - **Thread-Safe SMB Veeam Log Polling** — uses `tempfile.mkstemp()` so concurrent polls never collide.
 - **File / Config Backup Checks** — works for Veeam `.vbk/.vib`, firewall `config.xml`, DNS `AdGuardHome.yaml`, tarballs, or SQL dumps.
 - **Storage Capacity & SMART Disk Health** — monitors mount free space and `smartctl -H` health.
@@ -50,6 +51,23 @@ BACKUP_NOC_SMTP_PASS=your-smtp-password
 VEEAM_SMB_USER=your-smb-reader
 VEEAM_SMB_PASS=your-smb-password
 ```
+
+### Proven Recoverability: RTO vs. Restore Duration
+A green backup job proves bytes landed somewhere — not that you can recover within your business window.
+
+Copy `restore_tests.example.json` to `restore_tests.json` (gitignored) to track measured restore-test durations alongside each job's target RTO:
+
+```bash
+cp restore_tests.example.json restore_tests.json
+```
+
+Each job gets an **RTO vs. Restore** badge and contributes to the **`RTO-Verified`** KPI card:
+- **`RTO OK`** — `duration <= rto_minutes` and test date within `90` days (configurable via `rto_retest_days` in `config.json`)
+- **`RE-TEST DUE`** — passed RTO, but last restore test is older than `90` days
+- **`RTO BREACH`** — measured restore exceeded target RTO (or `restore_result != "PASS"`)
+- **`UNTESTED`** — no restore test recorded yet
+
+> **Phase 2 Roadmap:** Auto-parse restore duration directly from Veeam SureBackup / restore session logs so test records update without manual JSON edits.
 
 ### Companion: Automated Every-2H Firewall & DNS Config Backup
 An example pull script is included at [`scripts/backup_pfsense_configs.example.sh`](scripts/backup_pfsense_configs.example.sh) to back up pfSense `config.xml` and AdGuardHome `AdGuardHome.yaml` every 2 hours with 30-day retention and `*-latest.*` symlinks (ready for this dashboard's `file` job checks):

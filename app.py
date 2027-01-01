@@ -25,6 +25,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.environ.get("BACKUP_NOC_CONFIG", os.path.join(APP_DIR, "config.json"))
 STATE_PATH = os.environ.get("BACKUP_NOC_STATE", os.path.join(APP_DIR, "state.json"))
+RESTORE_TESTS_PATH = os.environ.get(
+    "BACKUP_NOC_RESTORE_TESTS", os.path.join(APP_DIR, "restore_tests.json")
+)
+DEFAULT_RETEST_DAYS = 90
 
 _state_lock = threading.Lock()
 _poll_lock = threading.Lock()
@@ -33,7 +37,7 @@ _state = {
     "jobs": [],
     "storage": [],
     "smart": [],
-    "summary": {"total": 0, "ok": 0, "critical": 0},
+    "summary": {"total": 0, "ok": 0, "critical": 0, "rto_verified": 0, "rto_breach": 0},
 }
 
 
@@ -56,6 +60,83 @@ def fmt_bytes(n):
             return f"{n:.1f} {unit}"
         n /= 1024.0
     return f"{n:.1f} EB"
+
+
+def fmt_minutes(mins):
+    """Formats minutes into a concise human string (e.g. 48m, 2h, 3h 15m)."""
+    try:
+        total = int(round(float(mins)))
+    except Exception:
+        return "-"
+    if total < 60:
+        return f"{total}m"
+    h, m = divmod(total, 60)
+    return f"{h}h" if m == 0 else f"{h}h {m}m"
+
+
+def load_restore_tests():
+    """Loads optional restore_tests.json mapping job names to RTO & measured restore times."""
+    if not os.path.exists(RESTORE_TESTS_PATH):
+        return {}
+    try:
+        with open(RESTORE_TESTS_PATH, "r", encoding="utf-8") as f:
+            raw = json.load(f)
+        if isinstance(raw, list):
+            return {item["job"]: item for item in raw if isinstance(item, dict) and item.get("job")}
+        if isinstance(raw, dict):
+            return raw.get("tests", raw) if isinstance(raw.get("tests"), dict) else raw
+    except Exception:
+        pass
+    return {}
+
+
+def evaluate_rto(entry, default_retest_days=DEFAULT_RETEST_DAYS):
+    """Evaluates measured restore duration against target RTO and test freshness."""
+    if not isinstance(entry, dict):
+        return {
+            "status": "UNTESTED", "label": "UNTESTED", "display": "-",
+            "date": "-", "note": "No restore test recorded",
+            "rto_minutes": None, "last_restore_minutes": None,
+        }
+    rto_m = entry.get("rto_minutes")
+    dur_m = entry.get("last_restore_minutes")
+    date_s = entry.get("last_restore_date") or "-"
+    result = str(entry.get("restore_result", "PASS")).upper()
+    note = str(entry.get("note", ""))
+    retest_days = int(entry.get("retest_days", default_retest_days))
+
+    if rto_m is None or dur_m is None:
+        return {
+            "status": "UNTESTED", "label": "UNTESTED", "display": "-",
+            "date": date_s, "note": note or "Incomplete restore test record",
+            "rto_minutes": rto_m, "last_restore_minutes": dur_m,
+        }
+
+    display = f"{fmt_minutes(dur_m)} / {fmt_minutes(rto_m)}"
+    if result != "PASS" or float(dur_m) > float(rto_m):
+        return {
+            "status": "RTO_BREACH", "label": "RTO BREACH", "display": display,
+            "date": date_s, "note": note or "Measured restore exceeded target RTO",
+            "rto_minutes": rto_m, "last_restore_minutes": dur_m,
+        }
+
+    try:
+        age_days = (datetime.now() - datetime.strptime(date_s, "%Y-%m-%d")).days
+    except Exception:
+        age_days = retest_days + 1
+
+    if age_days > retest_days:
+        return {
+            "status": "RETEST_DUE", "label": "RE-TEST DUE", "display": display,
+            "date": date_s, "note": note or f"Last tested {age_days}d ago (>{retest_days}d)",
+            "rto_minutes": rto_m, "last_restore_minutes": dur_m,
+        }
+
+    return {
+        "status": "RTO_OK", "label": "RTO OK", "display": display,
+        "date": date_s, "note": note,
+        "rto_minutes": rto_m, "last_restore_minutes": dur_m,
+    }
 
 
 def check_local_storage(targets):
@@ -245,17 +326,30 @@ def collect_all(cfg):
     storage = check_local_storage(cfg.get("storage", []))
     smart = check_smart(cfg.get("smart_devices", []))
 
+    restore_tests = load_restore_tests()
+    retest_days = int(cfg.get("rto_retest_days", DEFAULT_RETEST_DAYS))
+    for j in jobs:
+        j["rto"] = evaluate_rto(restore_tests.get(j["name"]), default_retest_days=retest_days)
+
     site_order = {s: idx for idx, s in enumerate(cfg.get("site_order", []))}
     jobs.sort(key=lambda r: (site_order.get(r["site"], 99), r.get("slot", ""), r["name"]))
 
     ok_count = sum(1 for j in jobs if j["status"] == "OK")
     crit_count = len(jobs) - ok_count
+    rto_verified = sum(1 for j in jobs if j.get("rto", {}).get("status") == "RTO_OK")
+    rto_breach = sum(1 for j in jobs if j.get("rto", {}).get("status") == "RTO_BREACH")
     return {
         "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "jobs": jobs,
         "storage": storage,
         "smart": smart,
-        "summary": {"total": len(jobs), "ok": ok_count, "critical": crit_count},
+        "summary": {
+            "total": len(jobs),
+            "ok": ok_count,
+            "critical": crit_count,
+            "rto_verified": rto_verified,
+            "rto_breach": rto_breach,
+        },
     }
 
 
@@ -340,7 +434,10 @@ def poller_loop():
 def render_dashboard():
     with _state_lock:
         data = json.loads(json.dumps(_state))
-    s = data.get("summary", {"total": 0, "ok": 0, "critical": 0})
+    s = data.get("summary", {"total": 0, "ok": 0, "critical": 0, "rto_verified": 0, "rto_breach": 0})
+    rto_verified = s.get("rto_verified", 0)
+    rto_breach = s.get("rto_breach", 0)
+    rto_card_color = "#fb7185" if rto_breach > 0 else ("#4ade80" if rto_verified > 0 else "#94b4ba")
     smart_all_ok = all(d.get("ok") for d in data.get("smart", [])) if data.get("smart") else True
     smart_label = "ALL PASSED" if smart_all_ok else "CHECK DISK"
     smart_color = "#4ade80" if smart_all_ok else "#f87171"
@@ -357,11 +454,25 @@ def render_dashboard():
             f"({st['used_pct']}% used)</div></div>"
         )
 
+    rto_class_map = {
+        "RTO_OK": "ok",
+        "RETEST_DUE": "warn",
+        "RTO_BREACH": "crit",
+        "UNTESTED": "neutral",
+    }
+
     site_sections = ""
     for site, rows in sites.items():
         tr = ""
         for r in rows:
             badge = "ok" if r["status"] == "OK" else "crit"
+            rto = r.get("rto") or {"status": "UNTESTED", "label": "UNTESTED", "display": "-", "date": "-", "note": ""}
+            rto_cls = rto_class_map.get(rto.get("status", "UNTESTED"), "neutral")
+            rto_title = html.escape(f"Tested: {rto.get('date', '-')} | {rto.get('note', '')}".strip(" |"))
+            rto_cell = (
+                f"<span class='pill {rto_cls}' title='{rto_title}'>{html.escape(rto.get('label', 'UNTESTED'))}</span>"
+                + (f" <span class='mono muted'>{html.escape(rto['display'])}</span>" if rto.get("display") not in (None, "-", "") else "")
+            )
             tr += (
                 f"<tr><td><b>{html.escape(r['name'])}</b></td>"
                 f"<td class='mono'>{html.escape(r['ip'])}</td>"
@@ -370,12 +481,13 @@ def render_dashboard():
                 f"<td class='mono'>{html.escape(r['last_run'])}</td>"
                 f"<td class='mono'>{html.escape(str(r['age_h']))}h</td>"
                 f"<td class='mono'>{html.escape(r['info'])}</td>"
+                f"<td>{rto_cell}</td>"
                 f"<td class='muted'>{html.escape(r['detail'])}</td></tr>"
             )
         site_sections += (
             f"<section class='panel'><h2>{html.escape(site)}</h2>"
             f"<table><thead><tr><th>Job</th><th>IP</th><th>Slot</th><th>Status</th>"
-            f"<th>Last Run</th><th>Age</th><th>Size / Info</th><th>Detail</th></tr></thead>"
+            f"<th>Last Run</th><th>Age</th><th>Size / Info</th><th>RTO vs. Restore</th><th>Detail</th></tr></thead>"
             f"<tbody>{tr}</tbody></table></section>"
         )
 
@@ -400,7 +512,9 @@ def render_dashboard():
   .muted{{color:#94b4ba;font-size:12px}}
   .pill{{padding:2px 10px;border-radius:999px;font-size:11px;font-weight:700}}
   .pill.ok{{background:#103e2c;color:#4ade80;border:1px solid #4ade80}}
+  .pill.warn{{background:#422f10;color:#fbbf24;border:1px solid #fbbf24}}
   .pill.crit{{background:#451822;color:#fb7185;border:1px solid #fb7185}}
+  .pill.neutral{{background:#163038;color:#94b4ba;border:1px solid #355a63}}
 </style></head><body><div class="wrap">
   <div class="top">
     <div><h1>Backup NOC Dashboard</h1><div class="sub">Last Updated: {html.escape(str(data.get('updated_at') or 'Initializing...'))}</div></div>
@@ -408,6 +522,7 @@ def render_dashboard():
   </div>
   <div class="grid">
     <div class="card"><div class="lbl">Jobs Healthy</div><div class="val" style="color:#4ade80">{s['ok']} / {s['total']}</div></div>
+    <div class="card"><div class="lbl">RTO-Verified</div><div class="val" style="color:{rto_card_color}">{rto_verified} / {s['total']}</div></div>
     <div class="card"><div class="lbl">Alerts / Stale</div><div class="val" style="color:{'#4ade80' if s['critical']==0 else '#fb7185'}">{s['critical']}</div></div>
     <div class="card"><div class="lbl">NAS SMART Health</div><div class="val" style="font-size:20px;color:{smart_color}">{smart_label}</div></div>
     {storage_cards}

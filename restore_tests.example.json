@@ -1,0 +1,23 @@
+{
+  "ERP Database": {
+    "rto_minutes": 120,
+    "last_restore_date": "2026-12-20",
+    "last_restore_minutes": 48,
+    "restore_result": "PASS",
+    "note": "Isolated VM restore & SQL consistency check passed"
+  },
+  "Firewall Config (pfSense)": {
+    "rto_minutes": 30,
+    "last_restore_date": "2026-08-15",
+    "last_restore_minutes": 12,
+    "restore_result": "PASS",
+    "note": "Test older than 90 days — triggers RE-TEST DUE"
+  },
+  "Branch File Server (SMB Veeam)": {
+    "rto_minutes": 120,
+    "last_restore_date": "2026-12-18",
+    "last_restore_minutes": 195,
+    "restore_result": "PASS",
+    "note": "Exceeded 2h RTO target — triggers RTO BREACH"
+  }
+}
