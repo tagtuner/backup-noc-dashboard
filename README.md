@@ -61,11 +61,14 @@ Copy `restore_tests.example.json` to `restore_tests.json` (gitignored) to track 
 cp restore_tests.example.json restore_tests.json
 ```
 
-Each job gets an **RTO vs. Restore** badge and contributes to the **`RTO-Verified`** KPI card:
+Each job gets an **RTO vs. Restore** badge:
 - **`RTO OK`** — `duration <= rto_minutes` and test date within `90` days (configurable via `rto_retest_days` in `config.json`)
 - **`RE-TEST DUE`** — passed RTO, but last restore test is older than `90` days
 - **`RTO BREACH`** — measured restore exceeded target RTO (or `restore_result != "PASS"`)
-- **`UNTESTED`** — no restore test recorded yet
+- **`EST. ~XXm`** — honest auto-estimate from full backup image size (`20m` overhead + `@ 50 MB/s` sustained LAN throughput; `~15m` for firewall/config imports). Clearly separated from proven `RTO OK` and **not** counted as `RTO-Verified`.
+- **`UNTESTED`** — no restore test or image size available yet
+
+The **`RTO-Verified`** KPI card **auto-hides** when `0` manual restore tests are recorded, keeping the top bar clean until real tests are logged.
 
 > **Phase 2 Roadmap:** Auto-parse restore duration directly from Veeam SureBackup / restore session logs so test records update without manual JSON edits.
 

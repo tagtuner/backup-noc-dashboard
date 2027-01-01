@@ -74,6 +74,51 @@ def fmt_minutes(mins):
     return f"{h}h" if m == 0 else f"{h}h {m}m"
 
 
+def fmt_duration(sec):
+    """Formats seconds into a concise duration string (e.g. 45s, 7m 9s, 1h 5m)."""
+    try:
+        s = int(max(0, sec))
+    except Exception:
+        return ""
+    if s < 60:
+        return f"{s}s"
+    m, rs = divmod(s, 60)
+    if m < 60:
+        return f"{m}m {rs}s" if rs else f"{m}m"
+    h, rm = divmod(m, 60)
+    return f"{h}h {rm}m" if rm else f"{h}h"
+
+
+def estimate_restore_rto(job):
+    """Honest size-based restore time estimate (NOT counted as RTO-Verified)."""
+    name_l = str(job.get("name", "")).lower()
+    if "firewall" in name_l or "pfsense" in name_l or "adguard" in name_l:
+        return {
+            "status": "ESTIMATED",
+            "label": "EST. ~15m",
+            "display": "cfg import",
+            "date": "auto",
+            "note": "Auto-estimate for config import & reboot (not yet restore-tested)",
+            "rto_minutes": None,
+            "last_restore_minutes": None,
+        }
+    fb = job.get("full_bytes") or 0
+    if fb > 0:
+        gb = fb / (1024.0 ** 3)
+        # 20 min boot/VM/BCD overhead + 50 MB/s (~3.0 GB/min) conservative sustained LAN throughput
+        est_min = max(20, int(round((20.0 + gb / 3.0) / 5.0) * 5))
+        return {
+            "status": "ESTIMATED",
+            "label": f"EST. ~{fmt_minutes(est_min)}",
+            "display": f"{gb:.1f} GB img",
+            "date": "auto",
+            "note": f"Auto-estimate: {gb:.1f} GB full image @ 50 MB/s + 20m overhead (NOT yet restore-tested)",
+            "rto_minutes": None,
+            "last_restore_minutes": None,
+        }
+    return None
+
+
 def load_restore_tests():
     """Loads optional restore_tests.json mapping job names to RTO & measured restore times."""
     if not os.path.exists(RESTORE_TESTS_PATH):
@@ -207,6 +252,8 @@ def check_file_job(job, stale_h):
     latest_file = None
     latest_mtime = 0
     latest_size = 0
+    vbk_mtime = 0
+    vbk_size = 0
     try:
         for entry in os.scandir(folder):
             if entry.is_file(follow_symlinks=True) and entry.name.lower().endswith(ext):
@@ -215,6 +262,9 @@ def check_file_job(job, stale_h):
                     latest_mtime = st.st_mtime
                     latest_size = st.st_size
                     latest_file = entry.name
+                if entry.name.lower().endswith(".vbk") and st.st_mtime > vbk_mtime:
+                    vbk_mtime = st.st_mtime
+                    vbk_size = st.st_size
     except Exception as e:
         return {
             "site": site, "name": name, "ip": ip, "slot": slot,
@@ -235,7 +285,7 @@ def check_file_job(job, stale_h):
     return {
         "site": site, "name": name, "ip": ip, "slot": slot,
         "status": status, "last_run": last_run, "age_h": age_h,
-        "info": fmt_bytes(latest_size), "detail": latest_file,
+        "info": fmt_bytes(latest_size), "full_bytes": vbk_size or latest_size, "detail": latest_file,
     }
 
 
@@ -329,7 +379,12 @@ def collect_all(cfg):
     restore_tests = load_restore_tests()
     retest_days = int(cfg.get("rto_retest_days", DEFAULT_RETEST_DAYS))
     for j in jobs:
-        j["rto"] = evaluate_rto(restore_tests.get(j["name"]), default_retest_days=retest_days)
+        ev = evaluate_rto(restore_tests.get(j["name"]), default_retest_days=retest_days)
+        if ev["status"] == "UNTESTED":
+            est = estimate_restore_rto(j)
+            if est:
+                ev = est
+        j["rto"] = ev
 
     site_order = {s: idx for idx, s in enumerate(cfg.get("site_order", []))}
     jobs.sort(key=lambda r: (site_order.get(r["site"], 99), r.get("slot", ""), r["name"]))
@@ -458,6 +513,7 @@ def render_dashboard():
         "RTO_OK": "ok",
         "RETEST_DUE": "warn",
         "RTO_BREACH": "crit",
+        "ESTIMATED": "est",
         "UNTESTED": "neutral",
     }
 
@@ -514,6 +570,7 @@ def render_dashboard():
   .pill.ok{{background:#103e2c;color:#4ade80;border:1px solid #4ade80}}
   .pill.warn{{background:#422f10;color:#fbbf24;border:1px solid #fbbf24}}
   .pill.crit{{background:#451822;color:#fb7185;border:1px solid #fb7185}}
+  .pill.est{{background:#172554;color:#93c5fd;border:1px solid #1d4ed8}}
   .pill.neutral{{background:#163038;color:#94b4ba;border:1px solid #355a63}}
 </style></head><body><div class="wrap">
   <div class="top">
@@ -522,7 +579,7 @@ def render_dashboard():
   </div>
   <div class="grid">
     <div class="card"><div class="lbl">Jobs Healthy</div><div class="val" style="color:#4ade80">{s['ok']} / {s['total']}</div></div>
-    <div class="card"><div class="lbl">RTO-Verified</div><div class="val" style="color:{rto_card_color}">{rto_verified} / {s['total']}</div></div>
+    {f"<div class='card'><div class='lbl'>RTO-Verified</div><div class='val' style='color:{rto_card_color}'>{rto_verified} / {s['total']}</div></div>" if (rto_verified > 0 or rto_breach > 0) else ""}
     <div class="card"><div class="lbl">Alerts / Stale</div><div class="val" style="color:{'#4ade80' if s['critical']==0 else '#fb7185'}">{s['critical']}</div></div>
     <div class="card"><div class="lbl">NAS SMART Health</div><div class="val" style="font-size:20px;color:{smart_color}">{smart_label}</div></div>
     {storage_cards}
